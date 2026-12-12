@@ -1,0 +1,210 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tideforge Ascent II — Roguelike Deckbuilder</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,serif;background:#07151d;color:#eef6f2}
+#app{max-width:1180px;margin:auto;padding:16px}
+header{display:flex;gap:14px;flex-wrap:wrap;align-items:center;background:#0d2a36;border:2px solid #d8a94e;border-radius:14px;padding:12px 16px}
+header b{font-size:24px;color:#ffd97a} .pill{background:#123c4c;border:1px solid #3d7d90;border-radius:20px;padding:5px 11px;font-size:15px}
+h1{font-size:34px;margin:14px 0 4px;color:#ffe2a0}h2{color:#9fe0d2}.sub{color:#bcd6cf;font-size:17px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:16px 0}
+.card{background:linear-gradient(160deg,#fdf3d8,#e8cf9a);color:#1d2a30;border-radius:14px;padding:14px;border:4px solid #8a97a3;min-height:190px;cursor:pointer;box-shadow:0 6px 18px #0008}
+.card:hover{transform:translateY(-3px)} .card.uncommon{border-color:#3fa7d6}.card.rare{border-color:#e3a008;background:linear-gradient(160deg,#fff0b8,#f2c94c)}
+.card.fused{border-color:#c65df0;background:linear-gradient(160deg,#f6d8ff,#c9a7eb)}
+.cost{display:inline-block;background:#b8322a;color:white;border-radius:50%;width:34px;height:34px;text-align:center;line-height:34px;font-weight:bold;font-size:19px}
+.card h3{display:inline;margin-left:8px;font-size:20px}.type{color:#5a4630;font-style:italic;margin:8px 0}.eff{font-size:17px;line-height:1.45}.cls{font-weight:bold}
+button{background:#d8a94e;color:#14252d;border:0;border-radius:10px;padding:12px 20px;font-size:17px;font-weight:bold;cursor:pointer;margin:5px}
+button.alt{background:#1d5b70;color:#eaf7f3}button:disabled{opacity:.45}
+.panel{background:#0d2a36;border:1px solid #326a7c;border-radius:14px;padding:16px;margin:14px 0}
+.arena{display:grid;grid-template-columns:1fr 1fr;gap:16px}.fighter{text-align:center;background:#102f3d;border-radius:14px;padding:18px;border:1px solid #326a7c}
+.avatar{font-size:92px;line-height:1.1}.hpbar{height:22px;background:#3a1515;border-radius:10px;overflow:hidden}.hpfill{height:100%;background:#d64541}
+.intent{display:inline-block;background:#7a1f1f;border:2px solid #ff9a7a;color:#ffe4d6;border-radius:20px;padding:7px 14px;font-size:18px;font-weight:bold}
+.maprow{display:flex;gap:12px;align-items:center;margin:8px 0}.floor{width:90px;color:#9fe0d2;font-weight:bold}
+.node{flex:1;text-align:center;background:#123c4c;border:2px solid #3d7d90;border-radius:12px;padding:12px;font-size:17px;cursor:pointer}
+.node.cur{border-color:#ffd97a;background:#5b4a18}.node.done{opacity:.45}.node.boss{border-color:#e05252;background:#4c1d24}
+.log{background:#041017;border-radius:10px;padding:12px;height:110px;overflow:auto;font-family:monospace;font-size:14px;color:#bfe8d8}
+.sel{outline:5px solid #c65df0}.price{font-size:20px;color:#8a5a00;font-weight:bold}
+@media(max-width:700px){.arena{grid-template-columns:1fr}}
+</style></head><body><div id="app"></div>
+<script>
+"use strict";
+// Deterministic seeded RNG (mulberry32). Same seed = same run, every time.
+let seed=parseInt(new URLSearchParams(location.search).get("seed")||"492",10)>>>0;
+function rng(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}
+function ri(a,b){return a+Math.floor(rng()*(b-a+1))} function pick(a){return a[Math.floor(rng()*a.length)]}
+function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+
+// 72 cards: 3 classes x 24. Rarity by position: 12 common, 7 uncommon, 5 rare per class.
+const NAMES={
+Tide:["Tide Slash","Foam Guard","Undertow","Riptide Jab","Salt Spray","Wave Crest","Deep Current","Brine Shield","Storm Surge","Coral Strike","Ebb and Flow","Drowning Grip","Moon Tide","Abyssal Lunge","Tsunami Edge","Pearl Ward","Kraken Coil","Floodgate","Leviathan Bite","Siren Song","Tempest Crown","Ocean Heart","Maelstrom","Worldtide"],
+Ember:["Ember Jab","Cinder Guard","Flame Lash","Spark Shot","Ash Veil","Kindle","Magma Punch","Firebrand","Blaze Rush","Coal Shield","Inferno Arc","Pyre Dance","Volcano Fist","Dragon Breath","Firestorm","Phoenix Wing","Hellforge","Sunfall","Cinderstorm","Obsidian Edge","Wildfire","Starforge","Nova Burst","Worldfire"],
+Grove:["Thorn Jab","Bark Guard","Vine Lash","Seed Shot","Leaf Veil","Sprout","Root Slam","Bramble","Bloom Rush","Moss Shield","Canopy Arc","Petal Dance","Ancient Oak","Thornstorm","Verdant Surge","Elderwood","Heartroot","Sunbloom","Wildgrowth","Ironbark","Forest Wrath","Lifebloom","Gaia Fist","Worldtree"]};
+const CARDS=[];
+for(const cls of Object.keys(NAMES))NAMES[cls].forEach((name,i)=>{
+ const rarity=i<12?"common":i<19?"uncommon":"rare";
+ const tier=i<12?1:i<19?2:3;
+ const kind=i%4; // 0 attack 1 guard 2 draw/energy 3 hybrid
+ let c={id:cls+"-"+i,name,cls,rarity,cost:kind===2?1:Math.min(3,1+Math.floor(i/10)+(kind===3?1:0)),
+  dmg:kind===0?5+tier*4+ (i%3):kind===3?3+tier*3:0,
+  block:kind===1?5+tier*4:kind===3?3+tier*2:0,
+  heal:cls==="Grove"&&kind===1?tier*2:0,
+  draw:kind===2?(tier>1?2:1):0, energy:kind===2&&tier===3?1:0,
+  weak:cls==="Tide"&&kind===0&&tier>1?2:0};
+ CARDS.push(c);});
+function cardText(c){let p=[];if(c.dmg)p.push("Deal "+c.dmg+" damage.");if(c.block)p.push("Gain "+c.block+" Block.");if(c.heal)p.push("Heal "+c.heal+" HP.");if(c.draw)p.push("Draw "+c.draw+" card"+(c.draw>1?"s":"")+".");if(c.energy)p.push("Gain "+c.energy+" Energy.");if(c.weak)p.push("Enemy Weak: -"+c.weak+" damage next turn.");return p.join(" ")}
+// 16 relics with real hooks, 8 potions, 18 foes (6 per act), 6 events.
+const RELICS=[["Brass Compass","Start each combat with 6 Block"],["Ember Heart","First attack each combat +4 damage"],["Tide Pearl","Draw +1 card on turn 1"],["Grove Seed","Heal 4 HP after each fight"],["Gilded Hook","Gain 25% more gold"],["Iron Anchor","Boss fights: start with 15 Block"],["Storm Lantern","Gain 1 Energy on turn 1"],["Coral Crown","Rare cards appear more often"],["Forge Hammer","Fusion costs 0 and fused card costs 1 less"],["Sailor Charm","Potions heal 50% more"],["Obsidian Die","Elites drop an extra relic choice"],["Moon Map","Rest sites also offer Forge Fusion"],["Blood Coral","Killing blow heals 3 HP"],["Glass Eel","Weak lasts 1 extra turn"],["Captain Coat","Max HP +12"],["Worldtide Bell","Act bosses drop 2 relics"]];
+const POTIONS=[["Healing Draught","Heal 18 HP"],["Fire Flask","Deal 14 damage"],["Stone Skin","Gain 14 Block"],["Swift Tonic","Draw 3 cards"],["Energy Brew","Gain 2 Energy"],["Weak Venom","Enemy Weak -4"],["Regen Sap","Heal 8, gain 8 Block"],["Fury Oil","Next attack +10 damage"]];
+const FOES=[["Reef Crab",34,7,"♋"],["Drowned Sailor",40,8,"☠"],["Foam Sprite",30,9,"✦"],["Brine Hound",44,8,"♞"],["Coral Brute",56,10,"♜"],["Tide Witch",48,11,"♛"],
+["Cinder Imp",52,11,"♨"],["Ash Knight",66,12,"♞"],["Magma Slug",72,10,"●"],["Pyre Cultist",58,13,"☀"],["Obsidian Golem",88,13,"◆"],["Ember Dragon",96,15,"♛"],
+["Thorn Wolf",70,13,"♞"],["Moss Giant",104,14,"♜"],["Vine Horror",82,15,"✿"],["Elder Treant",118,15,"♣"],["Night Bloom",90,17,"❀"],["Worldtree Warden",140,18,"♛"]];
+const EVENTS=[["Sunken Shrine","Offer 40 gold, heal 25 HP — or take a relic and lose 8 HP."],
+["Wandering Smith","Forge Fusion now, free of charge."],
+["Gambling Ghost","Bet 50 gold: win 120 or lose it."],
+["Old Cartographer","Reveal a shortcut: gain a rare card."],
+["Cursed Chest","Open it: a relic, but take 10 damage."],
+["Fountain of Tides","Heal 20 HP or upgrade by fusion."]];
+const NODETYPES=[["fight","⚔ Fight"],["elite","★ Elite"],["shop","◉ Shop"],["rest","☾ Rest"],["event","? Event"],["forge","⚒ Forge"]];
+
+let S;
+function newRun(){S={act:1,floor:1,hp:72,maxhp:72,gold:99,deck:[],relics:[RELICS[0]],potions:[POTIONS[0]],
+ screen:"map",map:[],log:[],fuseSel:[],reward:[],shop:[],combat:null,fury:0};
+ [0,1,4,24,25,28,48,49,52,2,26,50].forEach(i=>S.deck.push({...CARDS[i]}));
+ genMap();}
+function genMap(){S.map=[];for(let f=1;f<=12;f++){if(f===12){S.map.push([["boss","♛ BOSS"]]);continue}
+ let row=[];for(let k=0;k<3;k++){let t=f===1?"fight":f===6&&k===1?"forge":f===11?"rest":pick(["fight","fight","elite","shop","rest","event","forge"]);
+  row.push(NODETYPES.find(n=>n[0]===t));}S.map.push(row);}}
+function hasRelic(n){return S.relics.some(r=>r[0]===n)}
+function header(){return `<header><b>⚓ Tideforge Ascent II</b>
+<span class="pill">Act ${S.act} / 3 · Floor ${S.floor} / 12</span><span class="pill">♥ HP ${S.hp}/${S.maxhp}</span>
+<span class="pill">◉ Gold ${S.gold}</span><span class="pill">🂠 Deck ${S.deck.length} cards</span>
+<span class="pill">Relics: ${S.relics.map(r=>r[0]).join(", ")||"none"}</span>
+<span class="pill">Potions: ${S.potions.map(p=>p[0]).join(", ")||"none"}</span></header>`}
+function cardHTML(c,onclick,extra){return `<div class="card ${c.rarity} ${c.fused?"fused":""} ${extra||""}" ${onclick?`onclick="${onclick}"`:""}>
+<span class="cost">${c.cost}</span><h3>${c.name}</h3><div class="type"><span class="cls">${c.cls}</span> · ${c.rarity}${c.fused?" · FUSED ⚒":""}</div>
+<div class="eff">${cardText(c)}</div></div>`}
+function render(){const el=document.getElementById("app");let h=header();
+ if(S.screen==="map")h+=mapHTML(); else if(S.screen==="combat")h+=combatHTML();
+ else if(S.screen==="reward")h+=rewardHTML(); else if(S.screen==="forge")h+=forgeHTML();
+ else if(S.screen==="shop")h+=shopHTML(); else if(S.screen==="event")h+=eventHTML();
+ else if(S.screen==="codex")h+=codexHTML(); else if(S.screen==="end")h+=endHTML();
+ h+=`<div style="margin-top:14px"><button class="alt" onclick="go('codex')">Codex: 72 cards · 16 relics · 8 potions · 18 foes</button>
+ <button class="alt" onclick="go('map')">Map</button><button class="alt" onclick="newRun();render()">New seeded run</button></div>`;
+ el.innerHTML=h;}
+function go(s){S.screen=s;render()}
+function mapHTML(){let h=`<h1>Act ${S.act} — ${["The Drowned Reef","The Ember Deep","The Worldtree"][S.act-1]}</h1>
+<p class="sub">12 floors, branching paths. Pick a node on floor ${S.floor}. Boss waits on floor 12. Forge nodes weld two cards into one fused card.</p>`;
+ S.map.forEach((row,i)=>{h+=`<div class="maprow"><div class="floor">Floor ${i+1}</div>`+
+  row.map(n=>`<div class="node ${n[0]==="boss"?"boss":""} ${i+1===S.floor?"cur":i+1<S.floor?"done":""}"
+   ${i+1===S.floor?`onclick="enterNode('${n[0]}')"`:""}>${n[1]}</div>`).join("")+"</div>"});return h}
+function enterNode(t){if(t==="fight"||t==="elite"||t==="boss")startCombat(t);
+ else if(t==="forge"){S.fuseSel=[];go("forge")} else if(t==="shop"){genShop();go("shop")}
+ else if(t==="rest"){S.hp=Math.min(S.maxhp,S.hp+18);S.fuseSel=[];S.log=["Rested: +18 HP. The forge is lit — fusion available."];go("forge")}
+ else if(t==="event"){S.event=pick(EVENTS);go("event")}}
+function startCombat(kind){const base=(S.act-1)*6;const idx=kind==="boss"?base+5:base+ri(0,4);
+ const f=FOES[idx];const scale=kind==="elite"?1.35:1;
+ S.combat={kind,name:f[0],icon:f[3],ehp:Math.round(f[1]*scale),emax:Math.round(f[1]*scale),dmg:f[2]+(kind==="elite"?3:0),
+  block:hasRelic("Brass Compass")?6:0,energy:3+(hasRelic("Storm Lantern")?1:0),turn:1,weak:0,firstAtk:true,
+  drawPile:shuffle([...S.deck]),hand:[],discard:[],intent:null};
+ if(kind==="boss"&&hasRelic("Iron Anchor"))S.combat.block+=15;
+ drawCards(5+(hasRelic("Tide Pearl")?1:0));setIntent();
+ S.log=[f[0]+" blocks the path. Intent shown above its head — plan around the exact number."];
+ S.screen="combat";render();}
+function setIntent(){const c=S.combat;const moves=[["Strike",c.dmg],["Heavy Blow",c.dmg+5],["Quick Jab",Math.max(3,c.dmg-3)]];
+ const m=c.turn%3===0?moves[1]:pick([moves[0],moves[2]]);c.intent={name:m[0],dmg:Math.max(0,m[1]-c.weak)}}
+function drawCards(n){const c=S.combat;for(let i=0;i<n;i++){if(!c.drawPile.length){c.drawPile=shuffle(c.discard);c.discard=[]}
+ if(c.drawPile.length)c.hand.push(c.drawPile.pop())}}
+function combatHTML(){const c=S.combat;return `<h1>${c.kind==="boss"?"♛ Boss":c.kind==="elite"?"★ Elite":"⚔ Combat"} — ${c.name}</h1>
+<div class="arena"><div class="fighter"><div class="avatar">${c.icon}</div><h2>${c.name}</h2>
+<div class="intent">Intent: ${c.intent.name} — ${c.intent.dmg} damage</div>
+<p>Enemy HP ${c.ehp} / ${c.emax}</p><div class="hpbar"><div class="hpfill" style="width:${100*c.ehp/c.emax}%"></div></div></div>
+<div class="fighter"><div class="avatar">⚓</div><h2>Captain of the Tideforge</h2>
+<p style="font-size:20px">♥ HP ${S.hp}/${S.maxhp} · ⛨ Block ${c.block} · ⚡ Energy ${c.energy}/3 · Turn ${c.turn}</p>
+<p>Draw pile ${c.drawPile.length} · Discard ${c.discard.length} · Hand ${c.hand.length}</p>
+${S.potions.map((p,i)=>`<button class="alt" onclick="usePotion(${i})">${p[0]}: ${p[1]}</button>`).join("")}
+<button onclick="endTurn()">End Turn ▶</button></div></div>
+<h2>Your hand — click a card to play it</h2><div class="grid">${c.hand.map((card,i)=>cardHTML(card,`playCard(${i})`)).join("")}</div>
+<div class="log">${S.log.slice(-6).map(l=>"<div>"+l+"</div>").join("")}</div>`}
+function playCard(i){const c=S.combat,card=c.hand[i];if(card.cost>c.energy){S.log.push("Not enough Energy for "+card.name+".");render();return}
+ c.energy-=card.cost;c.hand.splice(i,1);c.discard.push(card);let notes=[];
+ if(card.dmg){let d=card.dmg+(c.firstAtk&&hasRelic("Ember Heart")?4:0)+S.fury;S.fury=0;c.firstAtk=false;c.ehp-=d;notes.push(card.name+" deals "+d+" damage.")}
+ if(card.block){c.block+=card.block;notes.push("+"+card.block+" Block.")}
+ if(card.heal){S.hp=Math.min(S.maxhp,S.hp+card.heal);notes.push("Heal "+card.heal+".")}
+ if(card.draw){drawCards(card.draw);notes.push("Draw "+card.draw+".")}
+ if(card.energy){c.energy+=card.energy;notes.push("+"+card.energy+" Energy.")}
+ if(card.weak){c.weak+=card.weak;setIntent();notes.push("Enemy weakened, intent now "+c.intent.dmg+".")}
+ S.log.push(notes.join(" "));if(c.ehp<=0)winCombat();else render();}
+function endTurn(){const c=S.combat;let hit=Math.max(0,c.intent.dmg-c.block);c.block=Math.max(0,c.block-c.intent.dmg);
+ S.hp-=hit;S.log.push(c.name+" uses "+c.intent.name+" for "+c.intent.dmg+"; "+hit+" gets through Block.");
+ c.discard.push(...c.hand);c.hand=[];c.turn++;c.energy=3;c.block=0;c.weak=0;
+ if(S.hp<=0){S.screen="end";S.won=false;render();return}
+ drawCards(5);setIntent();render();}
+function winCombat(){const c=S.combat;let gold=Math.round(ri(18,32)*(hasRelic("Gilded Hook")?1.25:1)*(c.kind==="elite"?1.8:c.kind==="boss"?3:1));
+ S.gold+=gold;if(hasRelic("Grove Seed"))S.hp=Math.min(S.maxhp,S.hp+4);
+ if(hasRelic("Blood Coral"))S.hp=Math.min(S.maxhp,S.hp+3);
+ if(rng()<0.4&&S.potions.length<3)S.potions.push(pick(POTIONS));
+ S.rewardGold=gold;S.reward=[];const rareBoost=hasRelic("Coral Crown")?0.2:0;
+ for(let i=0;i<3;i++){let pool=CARDS.filter(x=>rng()<0.25+rareBoost?x.rarity!=="common":true);S.reward.push({...pick(pool)})}
+ S.bossWin=c.kind==="boss";S.eliteWin=c.kind==="elite";S.screen="reward";render();}
+function rewardHTML(){return `<h1>Victory — choose 1 of 3 cards</h1><p class="sub">+${S.rewardGold} gold${S.eliteWin?" · Elite relic earned":""}${S.bossWin?" · Boss relic earned":""}. Rarity colours: grey common, blue uncommon, gold rare, purple fused.</p>
+<div class="grid">${S.reward.map((c,i)=>cardHTML(c,`takeReward(${i})`)).join("")}</div>
+<button class="alt" onclick="takeReward(-1)">Skip — take gold only</button>`}
+function takeReward(i){if(i>=0)S.deck.push(S.reward[i]);
+ if(S.eliteWin||S.bossWin){let r=pick(RELICS.filter(r=>!hasRelic(r[0])));if(r)S.relics.push(r)}
+ advance();}
+function advance(){if(S.bossWin){if(S.act===3){S.screen="end";S.won=true;render();return}S.act++;S.floor=1;genMap()}
+ else S.floor++;S.bossWin=false;S.eliteWin=false;S.screen="map";render();}
+function fusedCard(a,b){return {name:a.name.split(" ")[0]+"+"+b.name.split(" ")[0]+" Fusion",cls:a.cls+"/"+b.cls,
+ rarity:"rare",fused:true,cost:Math.max(0,Math.round((a.cost+b.cost)/2)-(hasRelic("Forge Hammer")?1:0)),
+ dmg:a.dmg+b.dmg,block:a.block+b.block,heal:a.heal+b.heal,draw:a.draw+b.draw,energy:a.energy+b.energy,weak:a.weak+b.weak}}
+function forgeHTML(){const sel=S.fuseSel;let preview="";
+ if(sel.length===2){const f=fusedCard(S.deck[sel[0]],S.deck[sel[1]]);
+  preview=`<h2>⚒ Fusion preview — confirm to weld</h2><div class="grid" style="grid-template-columns:1fr auto 1fr auto 1fr;align-items:center">${cardHTML(S.deck[sel[0]])}<div style="font-size:40px">＋</div>${cardHTML(S.deck[sel[1]])}<div style="font-size:40px">⚒＝</div>${cardHTML(f)}</div>
+  <p class="sub">Combined stats, averaged cost. Two cards become one — a smaller, stronger deck.</p>
+  <button onclick="confirmFuse()">⚒ Confirm Fusion</button>`}
+ return `<h1>⚒ Forge Fusion</h1><p class="sub">Pick any 2 cards from your deck (${S.deck.length} cards). They weld into 1 fused card with combined stats. ${S.log[0]||""}</p>
+ ${preview}<div class="grid">${S.deck.map((c,i)=>cardHTML(c,`pickFuse(${i})`,sel.includes(i)?"sel":"")).join("")}</div>
+ <button class="alt" onclick="advance()">Leave forge ▶ next floor</button>`}
+function pickFuse(i){if(S.fuseSel.includes(i))S.fuseSel=S.fuseSel.filter(x=>x!==i);
+ else if(S.fuseSel.length<2)S.fuseSel.push(i);render();}
+function confirmFuse(){const[a,b]=S.fuseSel;const f=fusedCard(S.deck[a],S.deck[b]);
+ S.deck=S.deck.filter((_,i)=>i!==a&&i!==b);S.deck.push(f);S.fuseSel=[];
+ S.log=["Fused into "+f.name+" (cost "+f.cost+"). Deck now "+S.deck.length+" cards."];render();}
+function genShop(){S.shop=[0,1,2].map(()=>({...pick(CARDS),price:ri(45,110)}));S.shopPotion={...pick(POTIONS),price:40}}
+function shopHTML(){return `<h1>◉ Harbour Shop</h1><p class="sub">Gold ${S.gold}. Card removal costs 75 gold — thin decks win runs.</p>
+<div class="grid">${S.shop.map((c,i)=>cardHTML(c)+`<div><span class="price">${c.price} gold</span> <button onclick="buyCard(${i})" ${S.gold<c.price?"disabled":""}>Buy</button></div>`).join("")}</div>
+<div class="panel"><b>${S.shopPotion[0]}</b> — ${S.shopPotion[1]} · <span class="price">40 gold</span>
+<button onclick="buyPotion()" ${S.gold<40?"disabled":""}>Buy potion</button>
+<button onclick="removeCard()" ${S.gold<75?"disabled":""}>Remove a card (75 gold)</button>
+<button class="alt" onclick="advance()">Leave shop ▶</button></div>`}
+function buyCard(i){S.gold-=S.shop[i].price;S.deck.push(S.shop[i]);S.shop.splice(i,1);render()}
+function buyPotion(){S.gold-=40;S.potions.push([S.shopPotion[0],S.shopPotion[1]]);render()}
+function removeCard(){S.gold-=75;S.deck.splice(ri(0,S.deck.length-1),1);render()}
+function eventHTML(){return `<h1>? ${S.event[0]}</h1><div class="panel"><p class="sub">${S.event[1]}</p>
+<button onclick="eventChoice(0)">Take the bold option</button><button class="alt" onclick="eventChoice(1)">Take the safe option</button></div>`}
+function eventChoice(k){if(k===0){if(rng()<0.6){let r=pick(RELICS.filter(r=>!hasRelic(r[0])));if(r)S.relics.push(r)}else S.hp-=10}
+ else S.hp=Math.min(S.maxhp,S.hp+15);if(S.hp<=0){S.screen="end";S.won=false;render();return}advance();}
+function usePotion(i){const p=S.potions.splice(i,1)[0],c=S.combat;const mult=hasRelic("Sailor Charm")?1.5:1;
+ if(p[0]==="Healing Draught")S.hp=Math.min(S.maxhp,S.hp+Math.round(18*mult));
+ else if(p[0]==="Fire Flask")c.ehp-=14;else if(p[0]==="Stone Skin")c.block+=14;
+ else if(p[0]==="Swift Tonic")drawCards(3);else if(p[0]==="Energy Brew")c.energy+=2;
+ else if(p[0]==="Weak Venom"){c.weak+=4;setIntent()}else if(p[0]==="Regen Sap"){S.hp=Math.min(S.maxhp,S.hp+8);c.block+=8}
+ else if(p[0]==="Fury Oil")S.fury=10;
+ S.log.push("Used "+p[0]+".");if(c.ehp<=0)winCombat();else render();}
+function codexHTML(){return `<h1>Codex</h1><p class="sub">72 cards (Tide / Ember / Grove, 24 each) · 16 relics · 8 potions · 18 foes · 6 events · 3 acts × 12 floors.</p>
+<h2>Relics (16)</h2><div class="panel">${RELICS.map(r=>"<div><b>"+r[0]+"</b> — "+r[1]+"</div>").join("")}</div>
+<h2>Potions (8)</h2><div class="panel">${POTIONS.map(p=>"<div><b>"+p[0]+"</b> — "+p[1]+"</div>").join("")}</div>
+<h2>Foes (18, intent always shown)</h2><div class="panel">${FOES.map(f=>"<div>"+f[3]+" <b>"+f[0]+"</b> — "+f[1]+" HP, hits for "+f[2]+"</div>").join("")}</div>
+<h2>All 72 cards</h2><div class="grid">${CARDS.map(c=>cardHTML(c)).join("")}</div>`}
+function endHTML(){return `<h1>${S.won?"♛ The Worldtide Bell rings — you win!":"☠ The tide takes another captain"}</h1>
+<p class="sub">Reached Act ${S.act}, Floor ${S.floor} with a ${S.deck.length}-card deck and ${S.relics.length} relics.</p>
+<button onclick="newRun();render()">Start a new seeded run</button>`}
+// Screenshot / demo states: real game states, seeded, for headless renders.
+newRun();
+const shot=new URLSearchParams(location.search).get("shot");
+if(shot==="combat"){S.act=2;S.floor=7;S.gold=214;S.relics.push(RELICS[1],RELICS[2]);startCombat("elite");}
+else if(shot==="map"){S.act=1;S.floor=6;S.gold=167;render();}
+else if(shot==="forge"){S.act=1;S.floor=6;S.gold=143;S.fuseSel=[3,9];S.screen="forge";render();}
+else if(shot==="reward"){S.act=2;S.floor=8;S.gold=260;S.rewardGold=48;S.eliteWin=true;
+ S.reward=[{...CARDS[22]},{...CARDS[41]},{...CARDS[63]}];S.screen="reward";render();}
+else render();
+</script></body></html>
